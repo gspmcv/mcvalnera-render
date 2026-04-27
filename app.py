@@ -8,6 +8,17 @@ app = Flask(__name__)
 
 APP_TITLE = "MCVALNERA - Gálibo operativo Can Barbarà"
 
+PORTUS_WIDGET_URL = (
+    "https://portus.puertos.es/PortusData/nivmarChart"
+    "?code=18130"
+    "&var=SeaLevel,SeaSea,Residual"
+    "&station=3851"
+    "&verVar=sl"
+    "&int=default"
+    "&locale=es"
+    "&scroll=true"
+)
+
 PORTUS_BASE = "https://poem.puertos.es/portus"
 PORTUS_CODE = "3851"
 PORTUS_SOURCE = "101"
@@ -45,7 +56,7 @@ def portus_get_json(url, params):
 
     data = response.json()
     if not isinstance(data, list):
-        raise RuntimeError("Respuesta PORTUS inesperada")
+        raise RuntimeError(f"Respuesta PORTUS inesperada: {type(data).__name__}")
 
     return data
 
@@ -86,14 +97,15 @@ def cargar_datos_portus_real():
         }
 
     if not puntos:
-        raise RuntimeError("PORTUS no devolvió puntos válidos de nivel del mar")
+        raise RuntimeError("PORTUS no devolvió puntos válidos de nivel del mar.")
 
     tiempos = sorted(puntos.keys())
 
     return [
         {
             "datetime": t.isoformat(),
-            "label": t.strftime("%d/%m %H:%M"),
+            "label": t.strftime("%d/%m/%Y %H:%M"),
+            "short_label": t.strftime("%d/%m\\n%Hh"),
             "sea_level": puntos[t]["sea_level"],
             "sea_sea": puntos[t]["sea_sea"],
             "residual": puntos[t]["residual"],
@@ -104,7 +116,11 @@ def cargar_datos_portus_real():
 
 @app.route("/")
 def index():
-    return render_template("index.html", title=APP_TITLE)
+    return render_template(
+        "index.html",
+        title=APP_TITLE,
+        portus_widget_url=PORTUS_WIDGET_URL
+    )
 
 
 @app.route("/api/galibo")
@@ -115,9 +131,9 @@ def api_galibo():
         referencia = request.args.get("referencia", "nivel_medio")
 
         if altura <= 0:
-            raise ValueError("La altura debe ser mayor que 0")
+            raise ValueError("La altura del puente debe ser mayor que 0.")
         if margen < 0:
-            raise ValueError("El margen no puede ser negativo")
+            raise ValueError("El margen mínimo no puede ser negativo.")
 
         datos = cargar_datos_portus_real()
 
@@ -139,34 +155,48 @@ def api_galibo():
 
         actual = datos[idx]
         galibo_actual = float(actual["galibo"])
+        nivel_actual = float(actual["nivel_referencia"])
 
         if galibo_actual < margen:
-            estado = "ROJA"
-            mensaje = "No pasar / gálibo insuficiente"
+            estado = "ZONA ROJA"
+            estado_clase = "roja"
+            mensaje = "no pasar / gálibo insuficiente"
         elif galibo_actual < margen + 0.50:
-            estado = "AMARILLA"
-            mensaje = "Precaución / paso justo"
+            estado = "ZONA AMARILLA"
+            estado_clase = "amarilla"
+            mensaje = "precaución / paso justo"
         else:
-            estado = "VERDE"
-            mensaje = "Gálibo cómodo"
+            estado = "ZONA VERDE"
+            estado_clase = "verde"
+            mensaje = "gálibo cómodo"
 
         return jsonify({
             "ok": True,
             "fuente": "PORTUS real API - Palma 3851",
-            "referencia": referencia,
+            "referencia": "Cero del Puerto" if referencia == "cero_puerto" else "Nivel Medio Local",
             "altura": altura,
             "margen": margen,
             "estado": estado,
+            "estado_clase": estado_clase,
             "mensaje": mensaje,
             "galibo_actual": round(galibo_actual, 2),
-            "nivel_actual": round(float(actual["nivel_referencia"]), 2),
+            "nivel_actual": round(nivel_actual, 2),
+            "puntos": len(datos),
+            "ventana_inicio": datos[0]["label"],
+            "ventana_fin": datos[-1]["label"],
             "datos": datos,
+            "logs": [
+                f"Datos reales PORTUS cargados: {len(datos)} puntos.",
+                f"Rango temporal: {datos[0]['label']} -> {datos[-1]['label']}",
+                f"Cálculo actualizado. Fuente=PORTUS real API - Palma 3851. Referencia={'Cero del Puerto' if referencia == 'cero_puerto' else 'Nivel Medio Local'}. Altura puente={altura:.2f} m. Margen={margen:.2f} m."
+            ]
         })
 
     except Exception as e:
         return jsonify({
             "ok": False,
             "error": str(e),
+            "logs": [f"ERROR cargando PORTUS: {e}"]
         }), 500
 
 
